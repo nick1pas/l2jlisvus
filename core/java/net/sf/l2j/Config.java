@@ -620,13 +620,13 @@ public final class Config
 	/** Allow Pet walkers */
 	public static boolean ALLOW_PET_WALKERS;
 	
-	/** Allow Discard item ? */
+	/** Allow Discard item */
 	public static boolean ALLOW_DISCARDITEM;
-	/** Allow freight ? */
+	/** Allow freight */
 	public static boolean ALLOW_FREIGHT;
-	/** Allow warehouse ? */
+	/** Allow warehouse */
 	public static boolean ALLOW_WAREHOUSE;
-	/** Allow warehouse cache? */
+	/** Allow warehouse cache */
 	public static boolean WAREHOUSE_CACHE;
 	/** How long store WH datas */
 	public static int WAREHOUSE_CACHE_TIME;
@@ -636,14 +636,16 @@ public final class Config
 	public static int WEAR_DELAY;
 	/** Price of the try on of one item */
 	public static int WEAR_PRICE;
-	/** Allow lottery ? */
+	/** Allow lottery */
 	public static boolean ALLOW_LOTTERY;
-	/** Allow race ? */
+	/** Allow race */
 	public static boolean ALLOW_RACE;
-	/** Allow water ? */
+	/** Allow water */
 	public static boolean ALLOW_WATER;
-	/** Allow boat ? */
+	/** Allow boat */
 	public static boolean ALLOW_BOAT;
+	/** Boat broadcast radius */
+	public static int BOAT_BROADCAST_RADIUS;
 	
 	/** Time after which a packet is considered as lost */
 	public static int PACKET_LIFETIME;
@@ -1427,6 +1429,7 @@ public final class Config
 			ALLOW_DISCARDITEM = Boolean.valueOf(optionsSettings.getProperty("AllowDiscardItem", "True"));
 			ALLOW_FISHING = Boolean.valueOf(optionsSettings.getProperty("AllowFishing", "True"));
 			ALLOW_BOAT = Boolean.valueOf(optionsSettings.getProperty("AllowBoat", "False"));
+			BOAT_BROADCAST_RADIUS = Integer.parseInt(optionsSettings.getProperty("BoatBroadcastRadius", "20000"));
 			
 			ALLOW_L2WALKER = Boolean.valueOf(optionsSettings.getProperty("AllowL2Walker", "False"));
 			ALLOW_MANOR = Boolean.valueOf(optionsSettings.getProperty("AllowManor", "True"));

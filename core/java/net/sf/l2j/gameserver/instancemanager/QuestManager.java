@@ -33,21 +33,13 @@ public class QuestManager extends ScriptManager<Quest>
         return SingletonHolder._instance;
     }
 
-    // =========================================================
-
-    // =========================================================
-    // Data Field
     private final Map<String, Quest> _quests = new ConcurrentHashMap<>();
 
-    // =========================================================
-    // Constructor
     public QuestManager()
     {
     	_log.info("Initializing QuestManager");
     }
 
-    // =========================================================
-    // Method - Public
     public final boolean reload(String questFolder)
     {
         Quest q = getQuest(questFolder);
@@ -74,7 +66,7 @@ public class QuestManager extends ScriptManager<Quest>
 
     public final void reloadAllQuests()
     {
-        _log.info("Reloading Server Scripts");
+        _log.info("Reloading Server Scripts...");
         
         // Unload all scripts
 		for (Quest quest : _quests.values())

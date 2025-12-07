@@ -12,7 +12,7 @@
  * You should have received a copy of the GNU General Public License along with
  * this program. If not, see <http://www.gnu.org/licenses/>.
  */
-package net.sf.l2j.gameserver.model.entity;
+package net.sf.l2j.gameserver.model.eventgame;
 
 import java.util.ArrayList;
 import java.util.List;

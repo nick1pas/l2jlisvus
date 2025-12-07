@@ -14,19 +14,18 @@
  */
 package net.sf.l2j.gameserver.instancemanager;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileNotFoundException;
-import java.io.FileReader;
-import java.io.LineNumberReader;
-import java.util.HashMap;
+import java.util.Collection;
 import java.util.Map;
-import java.util.StringTokenizer;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
 import net.sf.l2j.Config;
 import net.sf.l2j.gameserver.idfactory.IdFactory;
+import net.sf.l2j.gameserver.model.L2World;
 import net.sf.l2j.gameserver.model.actor.instance.L2BoatInstance;
+import net.sf.l2j.gameserver.model.actor.instance.L2PcInstance;
+import net.sf.l2j.gameserver.model.vehicle.VehiclePathPoint;
+import net.sf.l2j.gameserver.network.serverpackets.L2GameServerPacket;
 import net.sf.l2j.gameserver.templates.L2CharTemplate;
 import net.sf.l2j.gameserver.templates.StatsSet;
 
@@ -34,17 +33,23 @@ public class BoatManager
 {
     private final static Logger _log = Logger.getLogger(BoatManager.class.getName());
 
-    // =========================================================
-    // Data Field
-    private final Map<Integer, L2BoatInstance> _boats = new HashMap<>();
-
+    public static final int TALKING_ISLAND = 1;
+	public static final int GLUDIN_HARBOR = 2;
+	public static final int RUNE_HARBOR = 3;
+    
+    private final Map<Integer, L2BoatInstance> _boats = new ConcurrentHashMap<>();
+    private boolean[] _docksBusy = new boolean[]
+    {
+        false,
+        false,
+        false
+    };
+    
     public static final BoatManager getInstance()
     {
         return SingletonHolder._instance;
     }
 
-    // =========================================================
-    // Constructor
     private BoatManager()
     {
         if (Config.ALLOW_BOAT)
@@ -54,77 +59,33 @@ public class BoatManager
         }
     }
 
-    // =========================================================
-    // Method - Private
     private final void load()
     {
-        File boatData = new File(Config.DATAPACK_ROOT, "data/boat.csv");
-        try (FileReader fr = new FileReader(boatData);
-            BufferedReader br = new BufferedReader(fr);
-            LineNumberReader lnr = new LineNumberReader(br))
-        {
-            String line = null;
-            while ((line = lnr.readLine()) != null) 
-            {
-                if (line.trim().length() == 0 || line.startsWith("#")) 
-                    continue;
 
-                L2BoatInstance boat = parseLine(line);
-                boat.beginCycle();
-
-                _boats.put(boat.getObjectId(), boat);
-
-                if (Config.DEBUG)
-                    _log.info("Boat ID : " + boat.getObjectId());
-            }				
-        } 
-        catch (FileNotFoundException e) 
-        {
-            _log.warning("boat.csv is missing in data folder");
-        } 
-        catch (Exception e) 
-        {
-            _log.warning("error while creating boat table " + e);
-            e.printStackTrace();
-        }
     }
-
-    /**
-     * @param line
-     * @return
-     */
-    private L2BoatInstance parseLine(String line)
+    
+    private L2BoatInstance createBoat(int boatId, int x, int y, int z, int heading)
     {
-        L2BoatInstance boat;
-        StringTokenizer st = new StringTokenizer(line, ";");
-
-        String name = st.nextToken();
-        int id = Integer.parseInt(st.nextToken());
-        int xspawn = Integer.parseInt(st.nextToken());
-        int yspawn = Integer.parseInt(st.nextToken());
-        int zspawn = Integer.parseInt(st.nextToken());
-        int heading = Integer.parseInt(st.nextToken());	
-
-        StatsSet npcDat = new StatsSet(); 
-        npcDat.set("npcId", id);
+        StatsSet npcDat = new StatsSet();
+        npcDat.set("npcId", boatId);
         npcDat.set("level", 0);
         npcDat.set("jClass", "boat");
-
+        
         npcDat.set("baseSTR", 0);
         npcDat.set("baseCON", 0);
         npcDat.set("baseDEX", 0);
         npcDat.set("baseINT", 0);
         npcDat.set("baseWIT", 0);
         npcDat.set("baseMEN", 0);
-
+        
         npcDat.set("baseShldDef", 0);
         npcDat.set("baseShldRate", 0);
         npcDat.set("baseAccCombat", 38);
-        npcDat.set("baseEvasRate",  38);
-        npcDat.set("baseCritRate",  38);
-
-        npcDat.set("collisionRadius", 0);
-        npcDat.set("collisionHeight", 0);
+        npcDat.set("baseEvasRate", 38);
+        npcDat.set("baseCritRate", 38);
+        
+        npcDat.set("collision_radius", 0);
+        npcDat.set("collision_height", 0);
         npcDat.set("sex", "male");
         npcDat.set("type", "");
         npcDat.set("baseAtkRange", 0);
@@ -142,59 +103,116 @@ public class BoatManager
         npcDat.set("armor", 0);
         npcDat.set("baseWalkSpd", 0);
         npcDat.set("baseRunSpd", 0);
-        npcDat.set("name", name);
         npcDat.set("baseHpMax", 50000);
         npcDat.set("baseHpReg", 3.e-3f);
         npcDat.set("baseMpReg", 3.e-3f);
         npcDat.set("basePDef", 100);
-        npcDat.set("baseMDef", 100);		
-        L2CharTemplate template = new L2CharTemplate(npcDat);		
-        boat = new L2BoatInstance(IdFactory.getInstance().getNextId(), template);
-        boat.setName(name);
+        npcDat.set("baseMDef", 100);
+        L2CharTemplate template = new L2CharTemplate(npcDat);
+        L2BoatInstance boat = new L2BoatInstance(IdFactory.getInstance().getNextId(), template);
         boat.setHeading(heading);
-        boat.setXYZ(xspawn,yspawn,zspawn);
+        boat.setXYZInvisible(x, y, z);
+        boat.spawnMe();
 
-        int IdWaypoint1 = Integer.parseInt(st.nextToken());
-        int IdWTicket1 = Integer.parseInt(st.nextToken());
-        int ntx1 = Integer.parseInt(st.nextToken());
-        int nty1 = Integer.parseInt(st.nextToken());
-        int ntz1 = Integer.parseInt(st.nextToken());		
-        String npc1 = st.nextToken();
-        String mess10_1 = st.nextToken();
-        String mess5_1 = st.nextToken();
-        String mess1_1 = st.nextToken();
-        String mess0_1 = st.nextToken();
-        String messb_1 = st.nextToken();						                   
-        boat.SetTrajet1(IdWaypoint1,IdWTicket1,ntx1,nty1,ntz1,npc1,mess10_1,mess5_1,mess1_1,mess0_1,messb_1);
-        IdWaypoint1 = Integer.parseInt(st.nextToken());
-        IdWTicket1 = Integer.parseInt(st.nextToken());
-        ntx1 = Integer.parseInt(st.nextToken());
-        nty1 = Integer.parseInt(st.nextToken());
-        ntz1 = Integer.parseInt(st.nextToken());		
-        npc1 = st.nextToken();
-        mess10_1 = st.nextToken();
-        mess5_1 = st.nextToken();
-        mess1_1 = st.nextToken();
-        mess0_1 = st.nextToken();
-        messb_1 = st.nextToken();
-        boat.SetTrajet2(IdWaypoint1,IdWTicket1,ntx1,nty1,ntz1,npc1,mess10_1,mess5_1,mess1_1,mess0_1,messb_1);
+        _boats.put(boat.getObjectId(), boat);
         return boat;
     }
-
-    // =========================================================
-    // Property - Public
-
+    
     /**
      * @param boatId
      * @return
      */
     public L2BoatInstance getBoat(int boatId)
-    {			
+    {
         return _boats.get(boatId);
+    }
+
+    /**
+	 * Check if the dock is busy.
+	 * @param index Dock index
+	 * @return True if dock is locked
+	 */
+	public boolean isDockBusy(int index)
+	{
+        if (index > -1 && index < _docksBusy.length)
+        {
+            return _docksBusy[index];
+        }
+
+        _log.warning(getClass().getSimpleName() + ": Invalid dock index (" + index + ")");
+		return false;
+	}
+
+    /**
+	 * Lock/unlock dock so only one ship can be docked
+	 * @param index Dock index
+	 * @param value True if dock is busy
+	 */
+	public void dockShip(int index, boolean value)
+	{
+		if (index > -1 && index < _docksBusy.length)
+        {
+            _docksBusy[index] = value;
+        }
+        else
+        {
+            _log.warning(getClass().getSimpleName() + ": Cannot dock ship to invalid index (" + index + ")");
+        }
+	}
+    
+    /**
+     * Broadcasts a packet in both path points.
+     * @param point1
+     * @param point2
+     * @param packet
+     */
+    public void broadcastPacket(VehiclePathPoint point1, VehiclePathPoint point2, L2GameServerPacket packet)
+    {
+        broadcastPackets(point1, point2, packet);
+    }
+    
+    /**
+     * Broadcasts several packets in both path points.
+     * @param point1
+     * @param point2
+     * @param packets
+     */
+    public void broadcastPackets(VehiclePathPoint point1, VehiclePathPoint point2, L2GameServerPacket... packets)
+    {
+        final Collection<L2PcInstance> players = L2World.getInstance().getAllPlayers();
+        
+        for (L2PcInstance player : players)
+        {
+            if (player == null)
+                continue;
+            
+            double dx = (double) player.getX() - point1.getX();
+            double dy = (double) player.getY() - point1.getY();
+            boolean isInsideRadius;
+            
+            if (Math.sqrt(dx * dx + dy * dy) < Config.BOAT_BROADCAST_RADIUS)
+            {
+                isInsideRadius = true;
+            }
+            else
+            {
+                dx = (double) player.getX() - point2.getX();
+                dy = (double) player.getY() - point2.getY();
+                isInsideRadius = Math.sqrt(dx * dx + dy * dy) < Config.BOAT_BROADCAST_RADIUS;
+            }
+            
+            if (isInsideRadius)
+            {
+                for (L2GameServerPacket p : packets)
+                {
+                    player.sendPacket(p);
+                }
+            }
+        }
     }
     
     private static class SingletonHolder
-	{
-		protected static final BoatManager _instance = new BoatManager();
-	}
+    {
+        protected static final BoatManager _instance = new BoatManager();
+    }
 }

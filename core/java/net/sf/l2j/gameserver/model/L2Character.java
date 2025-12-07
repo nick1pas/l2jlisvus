@@ -1754,6 +1754,14 @@ public abstract class L2Character extends L2Object
 		return true;
 	}
 	
+	public void deleteMe()
+	{
+		if (hasAI())
+		{
+			getAI().stopAITask();
+		}
+	}
+	
 	protected void calculateRewards(L2Character killer)
 	{
 	}
@@ -1800,12 +1808,12 @@ public abstract class L2Character extends L2Object
 	{
 		doRevive();
 	}
-
+	
 	public L2CharacterAI initAI()
 	{
 		return new L2CharacterAI(new AIAccessor());
 	}
-
+	
 	/**
 	 * Return the L2CharacterAI of the L2Character and if its null create a new one.
 	 * @return
@@ -4181,13 +4189,13 @@ public abstract class L2Character extends L2Object
 		if (!force)
 		{
 			_zoneValidateCounter--;
-
+			
 			if (_zoneValidateCounter >= 0)
 			{
 				return;
 			}
 		}
-
+		
 		_zoneValidateCounter = 4;
 		
 		getWorldRegion().revalidateZones(this);
@@ -4712,7 +4720,7 @@ public abstract class L2Character extends L2Object
 		
 		return true;
 	}
-
+	
 	public void setMoveData(MoveData m)
 	{
 		_move = m;

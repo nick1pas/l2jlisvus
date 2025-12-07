@@ -14,32 +14,27 @@
  */
 package net.sf.l2j.gameserver.model.actor.instance;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileNotFoundException;
-import java.io.FileReader;
-import java.io.LineNumberReader;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Set;
-import java.util.StringTokenizer;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.logging.Logger;
+import java.util.concurrent.Future;
+import java.util.logging.Level;
 
-import net.sf.l2j.Config;
 import net.sf.l2j.gameserver.GameTimeController;
 import net.sf.l2j.gameserver.ThreadPoolManager;
 import net.sf.l2j.gameserver.ai.CtrlIntention;
 import net.sf.l2j.gameserver.ai.L2BoatAI;
+import net.sf.l2j.gameserver.datatables.MapRegionTable;
 import net.sf.l2j.gameserver.model.L2Character;
 import net.sf.l2j.gameserver.model.L2ItemInstance;
+import net.sf.l2j.gameserver.model.L2World;
+import net.sf.l2j.gameserver.model.L2WorldRegion;
 import net.sf.l2j.gameserver.model.Location;
 import net.sf.l2j.gameserver.model.actor.knownlist.BoatKnownList;
 import net.sf.l2j.gameserver.model.actor.stat.BoatStat;
-import net.sf.l2j.gameserver.network.clientpackets.Say2;
-import net.sf.l2j.gameserver.network.serverpackets.CreatureSay;
+import net.sf.l2j.gameserver.model.vehicle.VehiclePathPoint;
 import net.sf.l2j.gameserver.network.serverpackets.InventoryUpdate;
-import net.sf.l2j.gameserver.network.serverpackets.PlaySound;
+import net.sf.l2j.gameserver.network.serverpackets.SystemMessage;
 import net.sf.l2j.gameserver.network.serverpackets.VehicleDeparture;
 import net.sf.l2j.gameserver.network.serverpackets.VehicleInfo;
 import net.sf.l2j.gameserver.network.serverpackets.VehicleStarted;
@@ -53,18 +48,12 @@ import net.sf.l2j.gameserver.util.Util;
  */
 public class L2BoatInstance extends L2Character
 {
-    private static final Logger _logBoat = Logger.getLogger(L2BoatInstance.class.getName());
-    
     private final Set<L2PcInstance> _passengers = ConcurrentHashMap.newKeySet();
-    private ArrayList<L2BoatPoint> _currentPath;
-    
-    private byte _runState = 0;
-    
-    private L2BoatTrajet _t1;
-    private L2BoatTrajet _t2;
-    
-    // default
-    private int _cycle = 1;
+
+    private VehiclePathPoint[] _currentPath;
+    private int _runState = 0;
+    private Runnable _captain;
+    private Future<?> _cycleTask;
     
     public class BoatAIAccessor extends L2Character.AIAccessor
     {
@@ -81,7 +70,7 @@ public class L2BoatInstance extends L2Character
         getStat();
         setAI(initAI());
     }
-
+    
     @Override
     public L2BoatAI initAI()
     {
@@ -104,51 +93,117 @@ public class L2BoatInstance extends L2Character
         return (BoatStat) super.getStat();
     }
     
-    public void begin()
+    private boolean addPassenger(L2PcInstance player)
     {
-        // firstly, check passengers
-        checkPassengers();
-        
-        _runState = 0;
-        _currentPath = null;
-        
-        if (_cycle == 1)
-            _currentPath = _t1._path;
-        else
-            _currentPath = _t2._path;
-        
-        if (_currentPath == null)
+        if (player == null || _passengers.contains(player))
         {
-            getAI().setIntention(CtrlIntention.AI_INTENTION_ACTIVE);
-            return;
+            return false;
         }
         
-        L2BoatPoint point = _currentPath.get(0);
-        if (point != null)
+        // Already in other boat
+        if (player.getBoat() != null && player.getBoat() != this)
         {
-            getStat().setMoveSpeed(point.getMoveSpeed());
-            getStat().setRotationSpeed(point.getRotationSpeed());
-            
-            // departure
-            getAI().setIntention(CtrlIntention.AI_INTENTION_MOVE_TO, new Location(point.getX(), point.getY(), point.getZ()));
+            return false;
         }
+        
+        return _passengers.add(player);
     }
     
-    private void checkPassengers()
+    public void payForRide(int itemId, int count, int oustX, int oustY, int oustZ)
     {
-        _passengers.clear();
-        
-        final Collection<L2PcInstance> knownPlayers = getKnownList().getKnownPlayersInRadius(1000);
-        if (knownPlayers != null && !knownPlayers.isEmpty())
+        final Collection<L2PcInstance> passengers = getKnownList().getKnownPlayersInRadius(1000);
+        if (passengers != null && !passengers.isEmpty())
         {
-            for (L2PcInstance player : knownPlayers)
+            L2ItemInstance ticket;
+            InventoryUpdate iu;
+            
+            for (L2PcInstance player : passengers)
             {
                 if (player == null)
                     continue;
                 
                 if (player.isInBoat() && player.getBoat() == this)
+                {
+                    if (itemId > 0)
+                    {
+                        ticket = player.getInventory().getItemByItemId(itemId);
+                        if (ticket == null || player.getInventory().destroyItem("Boat", ticket, count, player, this) == null)
+                        {
+                            player.sendPacket(new SystemMessage(SystemMessage.NOT_CORRECT_BOAT_TICKET));
+                            player.teleToLocation(oustX, oustY, oustZ, true);
+                            continue;
+                        }
+                        iu = new InventoryUpdate();
+                        iu.addModifiedItem(ticket);
+                        player.sendPacket(iu);
+                    }
                     addPassenger(player);
+                }
             }
+        }
+    }
+    
+    public void setCaptain(Runnable r)
+    {
+        _captain = r;
+    }
+    
+    public void scheduleCycle(long delay)
+    {
+        if (_captain != null)
+        {
+            _cycleTask = ThreadPoolManager.getInstance().scheduleGeneral(_captain, delay);
+        }
+    }
+    
+    public void executePath(VehiclePathPoint[] path)
+    {
+        _runState = 0;
+        _currentPath = path;
+        
+        if (_currentPath != null && _currentPath.length > 0)
+        {
+            final VehiclePathPoint point = _currentPath[0];
+            if (point.getMoveSpeed() > 0)
+            {
+                getStat().setMoveSpeed(point.getMoveSpeed());
+            }
+            
+            if (point.getRotationSpeed() > 0)
+            {
+                getStat().setRotationSpeed(point.getRotationSpeed());
+            }
+            
+            getAI().setIntention(CtrlIntention.AI_INTENTION_MOVE_TO, new Location(point.getX(), point.getY(), point.getZ(), 0));
+            return;
+        }
+        getAI().setIntention(CtrlIntention.AI_INTENTION_ACTIVE);
+    }
+    
+    public void removePassenger(L2PcInstance player)
+    {
+        if (_passengers.contains(player))
+        {
+            _passengers.remove(player);
+        }
+        
+        oustPlayer(player);
+    }
+    
+    private void oustPlayer(L2PcInstance player)
+    {
+        Location loc = MapRegionTable.getInstance().getTeleToLocation(this, MapRegionTable.TeleportWhereType.Town);
+        
+        player.setBoat(null);
+        player.setInBoatPosition(null);
+        
+        if (player.isOnline())
+        {
+            player.teleToLocation(loc.getX(), loc.getY(), loc.getZ());
+        }
+        else
+        {
+            player.setXYZInvisible(loc.getX(), loc.getY(), loc.getZ()); // disconnects handling
         }
     }
     
@@ -156,47 +211,60 @@ public class L2BoatInstance extends L2Character
     public boolean moveToNextRoutePoint()
     {
         setMoveData(null);
-        _runState++;
         
-        if (_runState < _currentPath.size())
+        if (_currentPath != null)
         {
-            final L2BoatPoint point = _currentPath.get(_runState);
-            if (!isMovementDisabled())
+            _runState++;
+            
+            if (_runState < _currentPath.length)
             {
-                getStat().setMoveSpeed(point.getMoveSpeed());
-                getStat().setRotationSpeed(point.getRotationSpeed());
-                
-                MoveData m = new MoveData();
-                m.disregardingGeodata = false;
-                m.onGeodataPathIndex = -1;
-                m._xDestination = point.getX();
-                m._yDestination = point.getY();
-                m._zDestination = point.getZ();
-                m._heading = 0;
-                
-                final double dx = point.getX() - getX();
-                final double dy = point.getY() - getY();
-                final double distance = Math.sqrt((dx * dx) + (dy * dy));
-                if (distance > 1)
-                    setHeading(Util.calculateHeadingFrom(getX(), getY(), point.getX(), point.getY()));
-                
-                m._moveStartTime = GameTimeController.getInstance().getGameTicks();
-                setMoveData(m);
-                
-                GameTimeController.getInstance().registerMovingObject(this);
-                
-                broadcastPacket(new VehicleDeparture(this));
-                return true;
+                final VehiclePathPoint point = _currentPath[_runState];
+                if (!isMovementDisabled())
+                {
+                    if (point.getMoveSpeed() > 0)
+                    {
+                        getStat().setMoveSpeed(point.getMoveSpeed());
+                        
+                        if (point.getRotationSpeed() > 0)
+                        {
+                            getStat().setRotationSpeed(point.getRotationSpeed());
+                        }
+                        
+                        MoveData m = new MoveData();
+                        m.disregardingGeodata = false;
+                        m.onGeodataPathIndex = -1;
+                        m._xDestination = point.getX();
+                        m._yDestination = point.getY();
+                        m._zDestination = point.getZ();
+                        m._heading = 0;
+                        
+                        final double dx = point.getX() - getX();
+                        final double dy = point.getY() - getY();
+                        final double distance = Math.sqrt((dx * dx) + (dy * dy));
+                        if (distance > 1)
+                            setHeading(Util.calculateHeadingFrom(getX(), getY(), point.getX(), point.getY()));
+                        
+                        m._moveStartTime = GameTimeController.getInstance().getGameTicks();
+                        setMoveData(m);
+                        
+                        GameTimeController.getInstance().registerMovingObject(this);
+                        
+                        broadcastPacket(new VehicleDeparture(this));
+                        return true;
+                    }
+                    
+                    // Otherwise, teleport boat if it has no move speed for that point
+                    setHeading(point.getRotationSpeed());
+                    teleToLocation(point, false);
+                }
+            }
+            else
+            {
+                _currentPath = null;
             }
         }
         
-        if (_cycle == 1)
-            _cycle = 2;
-        else
-            _cycle = 1;
-        
-        say(10);
-        ThreadPoolManager.getInstance().scheduleGeneral(new BoatCaptain(1, this), 300000);
+        scheduleCycle(10);
         return false;
     }
     
@@ -219,6 +287,33 @@ public class L2BoatInstance extends L2Character
     }
     
     @Override
+    public void teleToLocation(int x, int y, int z, boolean allowRandomOffset, TeleportType tpType)
+    {
+        if (isMoving())
+        {
+            stopMove(null);
+        }
+        
+        setIsTeleporting(true);
+        
+        getAI().setIntention(CtrlIntention.AI_INTENTION_ACTIVE);
+        
+        for (L2PcInstance player : _passengers)
+        {
+            if (player != null)
+            {
+                player.teleToLocation(x, y, z, allowRandomOffset, tpType);
+            }
+        }
+        
+        decayMe();
+        setXYZ(x, y, z);
+        
+        onTeleported();
+        revalidateZone(true);
+    }
+    
+    @Override
     public void stopMove(Location loc)
     {
         setMoveData(null);
@@ -233,344 +328,78 @@ public class L2BoatInstance extends L2Character
         broadcastPacket(new VehicleInfo(this));
     }
     
-    private void addPassenger(L2PcInstance player)
+    @Override
+    public void deleteMe()
     {
-        final int itemId;
-        if (_cycle == 1)
-            itemId = _t1._idWTicket1;
-        else
-            itemId = _t2._idWTicket1;
+        _captain = null;
         
-        if (itemId != 0)
+        if (_cycleTask != null)
         {
-            final L2ItemInstance it = player.getInventory().getItemByItemId(itemId);
-            if ((it != null) && (it.getCount() >= 1))
+            try
             {
-                player.getInventory().destroyItem("Boat", it, 1, player, this);
-                InventoryUpdate iu = new InventoryUpdate();
-                iu.addModifiedItem(it);
-                player.sendPacket(iu);
-            }
-            else
-            {
-                oustPlayer(player);
-                return;
-            }
-        }
-        _passengers.add(player);
-    }
-    
-    public void oustPlayer(L2PcInstance player)
-    {
-        final int x, y, z;
-        if (_cycle == 1)
-        {
-            x = _t1._ntx1;
-            y = _t1._nty1;
-            z = _t1._ntz1;
-        }
-        else
-        {
-            x = _t2._ntx1;
-            y = _t2._nty1;
-            z = _t2._ntz1;
-        }
-        
-        removePassenger(player);
-        
-        if (player.isOnline())
-            player.teleToLocation(x, y, z);
-        else
-            player.setXYZInvisible(x, y, z); // disconnects handling
-    }
-    
-    public void removePassenger(L2PcInstance player)
-    {
-        if (!_passengers.isEmpty() && _passengers.contains(player))
-            _passengers.remove(player);
-    }
-    
-    /**
-     * @param i
-     */
-    public void say(int i)
-    {
-        final Collection<L2PcInstance> knownPlayers = getKnownList().getKnownPlayers().values();
-        if (knownPlayers == null || knownPlayers.isEmpty())
-            return;
-        
-        CreatureSay sm;
-        PlaySound ps;
-        switch (i)
-        {
-            case 10:
-                if (_cycle == 1)
-                    
-                    sm = new CreatureSay(0, Say2.SHOUT, _t1._npc1, _t1._sysmess10_1);
-                else
-                    sm = new CreatureSay(0, Say2.SHOUT, _t2._npc1, _t2._sysmess10_1);
-                
-                ps = new PlaySound(0, "itemsound.ship_arrival_departure", 1, getObjectId(), this.getX(), this.getY(), this.getZ());
-                
-                for (L2PcInstance player : knownPlayers)
-                {
-                    player.sendPacket(sm);
-                    player.sendPacket(ps);
-                }
-                break;
-            case 5:
-                if (_cycle == 1)
-                    sm = new CreatureSay(0, Say2.SHOUT, _t1._npc1, _t1._sysmess5_1);
-                else
-                    sm = new CreatureSay(0, Say2.SHOUT, _t2._npc1, _t2._sysmess5_1);
-                
-                ps = new PlaySound(0, "itemsound.ship_5min", 1, this.getObjectId(), this.getX(), this.getY(), this.getZ());
-                
-                for (L2PcInstance player : knownPlayers)
-                {
-                    player.sendPacket(sm);
-                    player.sendPacket(ps);
-                }
-                break;
-            case 1:
-                if (_cycle == 1)
-                    sm = new CreatureSay(0, Say2.SHOUT, _t1._npc1, _t1._sysmess1_1);
-                else
-                    sm = new CreatureSay(0, Say2.SHOUT, _t2._npc1, _t2._sysmess1_1);
-                
-                ps = new PlaySound(0, "itemsound.ship_1min", 1, this.getObjectId(), this.getX(), this.getY(), this.getZ());
-                
-                for (L2PcInstance player : knownPlayers)
-                {
-                    player.sendPacket(sm);
-                    player.sendPacket(ps);
-                }
-                break;
-            case 0:
-                if (_cycle == 1)
-                    sm = new CreatureSay(0, Say2.SHOUT, _t1._npc1, _t1._sysmess0_1);
-                else
-                    sm = new CreatureSay(0, Say2.SHOUT, _t2._npc1, _t2._sysmess0_1);
-                
-                for (L2PcInstance player : knownPlayers)
-                    player.sendPacket(sm);
-                break;
-            case -1:
-                if (_cycle == 1)
-                    sm = new CreatureSay(0, Say2.SHOUT, _t1._npc1, _t1._sysmessb_1);
-                else
-                    sm = new CreatureSay(0, Say2.SHOUT, _t2._npc1, _t2._sysmessb_1);
-                
-                ps = new PlaySound(0, "itemsound.ship_arrival_departure", 1, this.getObjectId(), this.getX(), this.getY(), this.getZ());
-                
-                for (L2PcInstance player : knownPlayers)
-                {
-                    player.sendPacket(sm);
-                    player.sendPacket(ps);
-                }
-                break;
-        }
-    }
-    
-    public void beginCycle()
-    {
-        say(10);
-        ThreadPoolManager.getInstance().scheduleGeneral(new BoatCaptain(1, this), 300000);
-    }
-    
-    private class BoatCaptain implements Runnable
-    {
-        private int _state;
-        private L2BoatInstance _boat;
-        
-        /**
-         * @param i
-         * @param instance
-         */
-        public BoatCaptain(int i, L2BoatInstance instance)
-        {
-            _state = i;
-            _boat = instance;
-        }
-        
-        @Override
-        public void run()
-        {
-            switch (_state)
-            {
-                case 1:
-                    _boat.say(5);
-                    ThreadPoolManager.getInstance().scheduleGeneral(new BoatCaptain(2, _boat), 240000);
-                    break;
-                case 2:
-                    _boat.say(1);
-                    ThreadPoolManager.getInstance().scheduleGeneral(new BoatCaptain(3, _boat), 40000);
-                    break;
-                case 3:
-                    _boat.say(0);
-                    ThreadPoolManager.getInstance().scheduleGeneral(new BoatCaptain(4, _boat), 20000);
-                    break;
-                case 4:
-                    _boat.say(-1);
-                    _boat.begin();
-                    break;
-            }
-        }
-    }
-    
-    /**
-     * @param idWaypoint1
-     * @param idWTicket1
-     * @param ntx1
-     * @param nty1
-     * @param ntz1
-     * @param idnpc1
-     * @param sysmess10_1
-     * @param sysmess5_1
-     * @param sysmess1_1
-     * @param sysmess0_1
-     * @param sysmessb_1
-     */
-    public void SetTrajet1(int idWaypoint1, int idWTicket1, int ntx1, int nty1, int ntz1, String idnpc1, String sysmess10_1, String sysmess5_1, String sysmess1_1, String sysmess0_1, String sysmessb_1)
-    {
-        _t1 = new L2BoatTrajet(idWaypoint1, idWTicket1, ntx1, nty1, ntz1, idnpc1, sysmess10_1, sysmess5_1, sysmess1_1, sysmess0_1, sysmessb_1);
-    }
-    
-    public void SetTrajet2(int idWaypoint1, int idWTicket1, int ntx1, int nty1, int ntz1, String idnpc1, String sysmess10_1, String sysmess5_1, String sysmess1_1, String sysmess0_1, String sysmessb_1)
-    {
-        _t2 = new L2BoatTrajet(idWaypoint1, idWTicket1, ntx1, nty1, ntz1, idnpc1, sysmess10_1, sysmess5_1, sysmess1_1, sysmess0_1, sysmessb_1);
-    }
-    
-    private class L2BoatPoint
-    {
-        protected int speed1;
-        protected int speed2;
-        protected int x;
-        protected int y;
-        protected int z;
-        
-        public int getMoveSpeed()
-        {
-            return speed1;
-        }
-        
-        public int getRotationSpeed()
-        {
-            return speed2;
-        }
-        
-        public int getX()
-        {
-            return x;
-        }
-        
-        public int getY()
-        {
-            return y;
-        }
-        
-        public int getZ()
-        {
-            return z;
-        }
-    }
-    
-    private class L2BoatTrajet
-    {
-        protected ArrayList<L2BoatPoint> _path;
-        
-        public int _idWaypoint1;
-        public int _idWTicket1;
-        public int _ntx1;
-        public int _nty1;
-        public int _ntz1;
-        public String _npc1;
-        public String _sysmess10_1;
-        public String _sysmess5_1;
-        public String _sysmess1_1;
-        public String _sysmessb_1;
-        public String _sysmess0_1;
-        
-        /**
-         * @param idWaypoint1
-         * @param idWTicket1
-         * @param ntx1
-         * @param nty1
-         * @param ntz1
-         * @param npc1
-         * @param sysmess10_1
-         * @param sysmess5_1
-         * @param sysmess1_1
-         * @param sysmess0_1
-         * @param sysmessb_1
-         */
-        public L2BoatTrajet(int idWaypoint1, int idWTicket1, int ntx1, int nty1, int ntz1, String npc1, String sysmess10_1, String sysmess5_1, String sysmess1_1, String sysmess0_1, String sysmessb_1)
-        {
-            _idWaypoint1 = idWaypoint1;
-            _idWTicket1 = idWTicket1;
-            _ntx1 = ntx1;
-            _nty1 = nty1;
-            _ntz1 = ntz1;
-            _npc1 = npc1;
-            _sysmess10_1 = sysmess10_1;
-            _sysmess5_1 = sysmess5_1;
-            _sysmess1_1 = sysmess1_1;
-            _sysmessb_1 = sysmessb_1;
-            _sysmess0_1 = sysmess0_1;
-            loadBoatPath();
-        }
-        
-        /**
-         * @param line
-         */
-        public void parseLine(String line)
-        {
-            _path = new ArrayList<>();
-            StringTokenizer st = new StringTokenizer(line, ";");
-            Integer.parseInt(st.nextToken());
-            
-            int max = Integer.parseInt(st.nextToken());
-            for (int i = 0; i < max; i++)
-            {
-                L2BoatPoint bp = new L2BoatPoint();
-                bp.speed1 = Integer.parseInt(st.nextToken());
-                bp.speed2 = Integer.parseInt(st.nextToken());
-                bp.x = Integer.parseInt(st.nextToken());
-                bp.y = Integer.parseInt(st.nextToken());
-                bp.z = Integer.parseInt(st.nextToken());
-                _path.add(bp);
-            }
-        }
-        
-        /**
-         * 
-         */
-        private void loadBoatPath()
-        {
-            File boatData = new File(Config.DATAPACK_ROOT, "data/boatpath.csv");
-            try (FileReader fr = new FileReader(boatData);
-                BufferedReader br = new BufferedReader(fr);
-                LineNumberReader lnr = new LineNumberReader(br))
-            {
-                String line = null;
-                while ((line = lnr.readLine()) != null)
-                {
-                    if (line.trim().length() == 0 || !line.startsWith(_idWaypoint1 + ";"))
-                        continue;
-                    parseLine(line);
-                    return;
-                }
-                _logBoat.warning("No path for boat " + getName() + " !!!");
-            }
-            catch (FileNotFoundException e)
-            {
-                _logBoat.warning("boatpath.csv is missing in data folder");
+                _cycleTask.cancel(true);
             }
             catch (Exception e)
             {
-                _logBoat.warning("error while creating boat table " + e);
+                _log.log(Level.SEVERE, "deletedMe()", e);
+            }
+            _cycleTask = null;
+        }
+        
+        try
+        {
+            if (isMoving())
+            {
+                stopMove(null);
             }
         }
+        catch (Exception e)
+        {
+            _log.log(Level.SEVERE, "deletedMe()", e);
+        }
+        
+        try
+        {
+            for (L2PcInstance player : _passengers)
+            {
+                oustPlayer(player);
+            }
+            _passengers.clear();
+        }
+        catch (Exception e)
+        {
+            _log.log(Level.SEVERE, "deletedMe()", e);
+        }
+        
+        final L2WorldRegion oldRegion = getWorldRegion();
+        
+        try
+        {
+            decayMe();
+        }
+        catch (Exception e)
+        {
+            _log.log(Level.SEVERE, "deletedMe()", e);
+        }
+        
+        if (oldRegion != null)
+        {
+            oldRegion.removeFromZones(this);
+        }
+        
+        try
+        {
+            getKnownList().removeAllKnownObjects();
+        }
+        catch (Exception e)
+        {
+            _log.log(Level.SEVERE, "deletedMe()", e);
+        }
+        
+        // Remove L2Object object from _allObjects of L2World
+        L2World.getInstance().removeObject(this);
+        
+        super.deleteMe();
     }
     
     /*

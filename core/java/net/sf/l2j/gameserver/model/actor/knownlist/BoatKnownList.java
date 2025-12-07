@@ -20,38 +20,33 @@ import net.sf.l2j.gameserver.model.actor.instance.L2PcInstance;
 
 /**
  * @author Maktakien
- *
  */
 public class BoatKnownList extends CharKnownList
 {
-    // =========================================================
-    // Constructor
     public BoatKnownList(L2BoatInstance activeChar)
     {
         super(activeChar);
     }
-
-    // =========================================================
-    // Property - Public
+    
     @Override
-	public final L2BoatInstance getActiveChar()
+    public final L2BoatInstance getActiveChar()
     {
-        return (L2BoatInstance)super.getActiveChar();
+        return (L2BoatInstance) super.getActiveChar();
     }
-
+    
     @Override
-	public int getDistanceToForgetObject(L2Object object)
-    {
-        if (!(object instanceof L2PcInstance))
-            return 0;       
-        return 5000;
-    }
-
-    @Override
-	public int getDistanceToWatchObject(L2Object object)
+    public int getDistanceToForgetObject(L2Object object)
     {
         if (!(object instanceof L2PcInstance))
             return 0;
-        return 4000;
+        return object.getKnownList().getDistanceToForgetObject(getActiveObject());
+    }
+    
+    @Override
+    public int getDistanceToWatchObject(L2Object object)
+    {
+        if (!(object instanceof L2PcInstance))
+            return 0;
+        return object.getKnownList().getDistanceToWatchObject(getActiveObject());
     }
 }

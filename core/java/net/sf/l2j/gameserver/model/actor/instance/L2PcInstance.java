@@ -606,7 +606,6 @@ public final class L2PcInstance extends L2PlayableInstance
 	private int _classIndex = 0;
 	
 	private long _lastAccess;
-	private int _boatId;
 	
 	/** data for mounted pets */
 	private boolean _canFeed;
@@ -9769,16 +9768,6 @@ public final class L2PcInstance extends L2PlayableInstance
 		_lastRecomUpdate = update.getTimeInMillis();
 	}
 	
-	public int getBoatId()
-	{
-		return _boatId;
-	}
-	
-	public void setBoatId(int boatId)
-	{
-		_boatId = boatId;
-	}
-	
 	@Override
 	public void doRevive()
 	{
@@ -9929,7 +9918,7 @@ public final class L2PcInstance extends L2PlayableInstance
 	@Override
 	public void teleToLocation(int x, int y, int z, boolean allowRandomOffset, TeleportType tpType)
 	{
-		if (isInBoat())
+		if (_boat != null && !_boat.isTeleporting())
 		{
 			setBoat(null);
 		}
@@ -10200,12 +10189,12 @@ public final class L2PcInstance extends L2PlayableInstance
 	 */
 	public void setBoat(L2BoatInstance boat)
 	{
-		if ((boat == null) && (_boat != null))
+		if (boat == null && _boat != null)
 		{
 			_boat.removePassenger(this);
 			setInsideZone(L2Character.ZONE_PEACE, false);
 		}
-		else if ((_boat == null) && (boat != null))
+		else if (_boat == null && boat != null)
 		{
 			setInsideZone(L2Character.ZONE_PEACE, true);
 		}
@@ -10251,6 +10240,7 @@ public final class L2PcInstance extends L2PlayableInstance
 	 * <li>Close the connection with the client</li><BR>
 	 * <BR>
 	 */
+	@Override
 	public void deleteMe()
 	{
 		try
@@ -10422,7 +10412,6 @@ public final class L2PcInstance extends L2PlayableInstance
 		// Deals with sudden exit in the middle of a request
 		if (getActiveRequester() != null)
 		{
-			
 			getActiveRequester().setLootInvitation(-1);
 			setActiveRequester(null);
 		}
@@ -10451,9 +10440,10 @@ public final class L2PcInstance extends L2PlayableInstance
 			{
 				setXYZInvisible(_obsX, _obsY, _obsZ);
 			}
-			else if (isInBoat())
+
+			if (isInBoat())
 			{
-				getBoat().oustPlayer(this);
+				getBoat().removePassenger(this);
 			}
 			
 		}
@@ -10547,6 +10537,8 @@ public final class L2PcInstance extends L2PlayableInstance
 		{
 			_log.log(Level.SEVERE, "deletedMe()", e);
 		}
+
+		super.deleteMe();
 	}
 	
 	private FishData _fish;
