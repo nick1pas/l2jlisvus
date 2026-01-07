@@ -43,6 +43,7 @@ import net.sf.l2j.gameserver.GameTimeController;
 import net.sf.l2j.gameserver.ItemsAutoDestroy;
 import net.sf.l2j.gameserver.LoginServerThread;
 import net.sf.l2j.gameserver.RecipeController;
+import net.sf.l2j.gameserver.SevenSigns;
 import net.sf.l2j.gameserver.SevenSignsFestival;
 import net.sf.l2j.gameserver.ThreadPoolManager;
 import net.sf.l2j.gameserver.ai.CtrlIntention;
@@ -67,6 +68,7 @@ import net.sf.l2j.gameserver.datatables.NpcTable;
 import net.sf.l2j.gameserver.datatables.PetDataTable;
 import net.sf.l2j.gameserver.datatables.SkillTable;
 import net.sf.l2j.gameserver.datatables.SkillTreeTable;
+import net.sf.l2j.gameserver.datatables.MapRegionTable.TeleportWhereType;
 import net.sf.l2j.gameserver.geoengine.GeoData;
 import net.sf.l2j.gameserver.handler.AdminCommandHandler;
 import net.sf.l2j.gameserver.handler.IAdminCommandHandler;
@@ -224,8 +226,8 @@ public final class L2PcInstance extends L2PlayableInstance
 	private static final String DELETE_SKILL_SAVE = "DELETE FROM character_skills_save WHERE char_obj_id=? AND class_index=?";
 	
 	private static final String INSERT_CHARACTER = "INSERT INTO characters (account_name,obj_Id,char_name,level,maxHp,curHp,maxCp,curCp,maxMp,curMp,face,hairStyle,hairColor,sex,exp,sp,karma,pvpkills,pkkills,clanid,race,classid,deletetime,cancraft,title,accesslevel,online,clan_privs,wantspeace,base_class,nobless,last_recom_date) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
-	private static final String UPDATE_CHARACTER = "UPDATE characters SET level=?,maxHp=?,curHp=?,maxCp=?,curCp=?,maxMp=?,curMp=?,face=?,hairStyle=?,hairColor=?,sex=?,heading=?,x=?,y=?,z=?,exp=?,sp=?,karma=?,pvpkills=?,pkkills=?,rec_have=?,rec_left=?,clanid=?,race=?,classid=?,deletetime=?,title=?,accesslevel=?,online=?,clan_privs=?,wantspeace=?,clan_join_expiry_time=?,clan_create_expiry_time=?,base_class=?,onlinetime=?,punish_level=?,punish_timer=?,nobless=?,last_recom_date=?,varka_ketra_ally=?,aio_buffer=?,newbie_at=?,char_name=? WHERE obj_Id=?";
-	private static final String RESTORE_CHARACTER = "SELECT account_name, obj_Id, char_name, name_color, level, maxHp, curHp, maxCp, curCp, maxMp, curMp, face, hairStyle, hairColor, sex, heading, x, y, z, exp, sp, karma, pvpkills, pkkills, clanid, race, classid, deletetime, cancraft, title, rec_have, rec_left, accesslevel, online, char_slot, lastAccess, clan_privs, wantspeace, clan_join_expiry_time, clan_create_expiry_time, base_class, onlinetime, punish_level, punish_timer, nobless, last_recom_date, varka_ketra_ally, aio_buffer, newbie_at FROM characters WHERE obj_Id=?";
+	private static final String UPDATE_CHARACTER = "UPDATE characters SET level=?,maxHp=?,curHp=?,maxCp=?,curCp=?,maxMp=?,curMp=?,face=?,hairStyle=?,hairColor=?,sex=?,heading=?,x=?,y=?,z=?,exp=?,sp=?,karma=?,pvpkills=?,pkkills=?,rec_have=?,rec_left=?,clanid=?,race=?,classid=?,deletetime=?,title=?,accesslevel=?,online=?,clan_privs=?,wantspeace=?,clan_join_expiry_time=?,clan_create_expiry_time=?,base_class=?,onlinetime=?,punish_level=?,punish_timer=?,nobless=?,last_recom_date=?,varka_ketra_ally=?,aio_buffer=?,newbie_at=?,isin7sdungeon=?,char_name=? WHERE obj_Id=?";
+	private static final String RESTORE_CHARACTER = "SELECT account_name, obj_Id, char_name, name_color, level, maxHp, curHp, maxCp, curCp, maxMp, curMp, face, hairStyle, hairColor, sex, heading, x, y, z, exp, sp, karma, pvpkills, pkkills, clanid, race, classid, deletetime, cancraft, title, rec_have, rec_left, accesslevel, online, char_slot, lastAccess, clan_privs, wantspeace, clan_join_expiry_time, clan_create_expiry_time, base_class, onlinetime, punish_level, punish_timer, nobless, last_recom_date, varka_ketra_ally, aio_buffer, newbie_at, isin7sdungeon FROM characters WHERE obj_Id=?";
 	private static final String RESTORE_CHAR_SUBCLASSES = "SELECT class_id,exp,sp,level,class_index FROM character_subclasses WHERE char_obj_id=? ORDER BY class_index ASC";
 	private static final String ADD_CHAR_SUBCLASS = "INSERT INTO character_subclasses (char_obj_id,class_id,exp,sp,level,class_index) VALUES (?,?,?,?,?,?)";
 	private static final String UPDATE_CHAR_SUBCLASS = "UPDATE character_subclasses SET exp=?,sp=?,level=?,class_id=? WHERE char_obj_id=? AND class_index =?";
@@ -677,6 +679,8 @@ public final class L2PcInstance extends L2PlayableInstance
 	private boolean _isPendingSitting = false;
 	private boolean _isAIOBuffer = false;
 	private boolean _isAntibuffShieldEnabled = false;
+	
+	private boolean _isIn7sDungeon = false;
 	
 	// Wedding System
 	private boolean _isMarried = false;
@@ -1287,7 +1291,7 @@ public final class L2PcInstance extends L2PlayableInstance
 	{
 		return _questStates.get(quest);
 	}
-
+	
 	/**
 	 * Add a QuestState to the table _quest containing all quests began by the L2PcInstance.<BR>
 	 * <BR>
@@ -6275,6 +6279,8 @@ public final class L2PcInstance extends L2PlayableInstance
 					
 					player.setIsAIOBuffer(rset.getInt("aio_buffer") == 1);
 					
+					player.setIsIn7sDungeon(rset.getInt("isin7sdungeon") == 1);
+					
 					// Set character newbie time
 					player.setNewbieAt(rset.getLong("newbie_at"));
 					
@@ -6477,7 +6483,7 @@ public final class L2PcInstance extends L2PlayableInstance
 		
 		// Retrieve from the database the recipe book of this L2PcInstance.
 		restoreRecipeBook(true);
-
+		
 		// Retrieve quest data from database
 		restoreQuestData();
 		
@@ -6541,7 +6547,7 @@ public final class L2PcInstance extends L2PlayableInstance
 			_log.log(Level.SEVERE, "Could not restore recipe book data:" + e.getMessage(), e);
 		}
 	}
-
+	
 	private void restoreQuestData()
 	{
 		try (Connection con = L2DatabaseFactory.getInstance().getConnection())
@@ -6599,7 +6605,7 @@ public final class L2PcInstance extends L2PlayableInstance
 						if (qs == null)
 						{
 							_log.finer("Lost variable " + var + " in quest " + questId + " for player " + getName());
-
+							
 							if (Config.AUTODELETE_INVALID_QUEST_DATA)
 							{
 								invalidQuestDataVar.setInt(1, getObjectId());
@@ -6713,6 +6719,7 @@ public final class L2PcInstance extends L2PlayableInstance
 			statement.setInt(++i, getAllianceWithVarkaKetra());
 			statement.setInt(++i, isAIOBuffer() ? 1 : 0);
 			statement.setLong(++i, getNewbieAt());
+			statement.setInt(++i, isIn7sDungeon() ? 1 : 0);
 			statement.setString(++i, getName());
 			statement.setInt(++i, getObjectId());
 			statement.execute();
@@ -9688,6 +9695,17 @@ public final class L2PcInstance extends L2PlayableInstance
 		// Punishment task (chat ban, jail, etc)
 		updatePunishmentState();
 		
+		if (!isGM() && isIn7sDungeon() && SevenSigns.getInstance().shouldRemovePlayerFromDungeon(this))
+		{
+			teleToLocation(TeleportWhereType.Town);
+			setIsIn7sDungeon(false);
+			
+			if (SevenSigns.getInstance().isSealValidationPeriod() || SevenSigns.getInstance().isCompResultsPeriod())
+				sendMessage("You have been teleported to the nearest town due to the beginning of the Seal Validation period.");
+			else
+				sendMessage("You have been teleported to the nearest town because you have not signed for any cabal.");
+		}
+		
 		if (isGM())
 		{
 			if (isInvul() && !isTeleporting())
@@ -9924,6 +9942,16 @@ public final class L2PcInstance extends L2PlayableInstance
 		_isReviveRequested = false;
 		_isRevivingPet = false;
 		_revivePower = 0;
+	}
+	
+	public boolean isIn7sDungeon()
+	{
+		return _isIn7sDungeon;
+	}
+	
+	public void setIsIn7sDungeon(boolean isIn7sDungeon)
+	{
+		_isIn7sDungeon = isIn7sDungeon;
 	}
 	
 	public void onActionRequest()
