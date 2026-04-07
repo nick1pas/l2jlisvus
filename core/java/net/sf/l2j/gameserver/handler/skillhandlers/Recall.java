@@ -94,6 +94,7 @@ public class Recall implements ISkillHandler
 				}
 				
 				target.teleToLocation(MapRegionTable.TeleportWhereType.Town, TeleportType.SKILL);
+				target.setIsIn7sDungeon(false);
 			}
 		}
 		catch (Throwable e)

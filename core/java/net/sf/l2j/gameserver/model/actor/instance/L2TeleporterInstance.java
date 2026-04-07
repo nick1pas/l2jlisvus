@@ -186,6 +186,10 @@ public final class L2TeleporterInstance extends L2FolkInstance
                 if (Config.DEBUG)
                     _log.fine("Teleporting player " + player.getName() + " to new location: "
                         + list.getLocX() + ":" + list.getLocY() + ":" + list.getLocZ());
+                
+                if (isNecropolisTeleporter() || isCatacombTeleporter())
+                	player.setIsIn7sDungeon(true);
+                
                 player.teleToLocation(list.getLocX(), list.getLocY(), list.getLocZ(), true);
             }
             else if(list.getIsForNoble() && (Config.ALT_GAME_FREE_TELEPORT || player.destroyItemByItemId("Noble Teleport", 6651, list.getPrice(), this, true)))
@@ -193,6 +197,10 @@ public final class L2TeleporterInstance extends L2FolkInstance
                 if (Config.DEBUG)
                     _log.fine("Teleporting player " + player.getName() + " to new location: "
                         + list.getLocX() + ":" + list.getLocY() + ":" + list.getLocZ());
+                
+                if (isNecropolisTeleporter() || isCatacombTeleporter())
+                	player.setIsIn7sDungeon(true);
+                
                 player.teleToLocation(list.getLocX(), list.getLocY(), list.getLocZ(), true);
             }
         }

@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS characters (
   varka_ketra_ally TINYINT NOT NULL DEFAULT 0,
   aio_buffer TINYINT NOT NULL DEFAULT 0,
   newbie_at BIGINT NOT NULL DEFAULT 0,
+  isin7sdungeon TINYINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY  (obj_Id),
   KEY `clanid` (`clanid`)
 );

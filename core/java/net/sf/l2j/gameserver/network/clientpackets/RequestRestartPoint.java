@@ -172,6 +172,7 @@ public class RequestRestartPoint extends L2GameClientPacket
 				}
 				
 				// Teleport and revive
+				activeChar.setIsIn7sDungeon(false);
 				activeChar.setIsPendingRevive(true);
 				if (loc != null)
 				{

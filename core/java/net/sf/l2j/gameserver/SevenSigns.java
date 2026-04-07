@@ -25,6 +25,7 @@ import java.util.logging.Logger;
 
 import net.sf.l2j.Config;
 import net.sf.l2j.L2DatabaseFactory;
+import net.sf.l2j.gameserver.datatables.MapRegionTable.TeleportWhereType;
 import net.sf.l2j.gameserver.instancemanager.CastleManager;
 import net.sf.l2j.gameserver.model.AutoChatHandler;
 import net.sf.l2j.gameserver.model.AutoSpawnHandler;
@@ -1236,6 +1237,36 @@ public class SevenSigns
 		}
 	}
 	
+	protected void removeUnauthorizedPlayersFromDungeons()
+	{
+		for (L2PcInstance player : L2World.getInstance().getAllPlayers())
+		{
+			if (player.isGM() || !player.isIn7sDungeon())
+				continue;
+			
+			if (shouldRemovePlayerFromDungeon(player))
+			{
+				player.teleToLocation(TeleportWhereType.Town);
+				player.setIsIn7sDungeon(false);
+				
+				if (isSealValidationPeriod() || isCompResultsPeriod())
+					player.sendMessage("You have been teleported to the nearest town due to the beginning of the Seal Validation period.");
+				else
+					player.sendMessage("You have been teleported to the nearest town because you have not signed for any cabal.");
+			}
+		}
+	}
+	
+	public boolean shouldRemovePlayerFromDungeon(L2PcInstance player)
+	{
+		final int playerCabal = getPlayerCabal(player);
+		
+		if (isSealValidationPeriod() || isCompResultsPeriod())
+			return playerCabal != getCabalHighestScore();
+		
+		return playerCabal == CABAL_NULL;
+	}
+	
 	/**
 	 * The primary controller of period change of the Seven Signs system.
 	 * This runs all related tasks depending on the period that is about to begin.
@@ -1325,6 +1356,8 @@ public class SevenSigns
 			// Make sure all Seven Signs data is saved for future use
 			saveSevenSignsData();
 			saveSevenSignsStatus();
+			
+			removeUnauthorizedPlayersFromDungeons();
 			
 			SignsSky ss = new SignsSky();
 			
