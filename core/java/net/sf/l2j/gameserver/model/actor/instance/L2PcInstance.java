@@ -61,10 +61,10 @@ import net.sf.l2j.gameserver.datatables.FishTable;
 import net.sf.l2j.gameserver.datatables.GmListTable;
 import net.sf.l2j.gameserver.datatables.HennaTable;
 import net.sf.l2j.gameserver.datatables.ItemTable;
-import net.sf.l2j.gameserver.datatables.MapRegionTable;
 import net.sf.l2j.gameserver.datatables.NobleSkillTable;
 import net.sf.l2j.gameserver.datatables.NpcTable;
 import net.sf.l2j.gameserver.datatables.PetDataTable;
+import net.sf.l2j.gameserver.datatables.RestartPointData;
 import net.sf.l2j.gameserver.datatables.SkillTable;
 import net.sf.l2j.gameserver.datatables.SkillTreeTable;
 import net.sf.l2j.gameserver.geoengine.GeoData;
@@ -76,6 +76,7 @@ import net.sf.l2j.gameserver.instancemanager.CastleManager;
 import net.sf.l2j.gameserver.instancemanager.CoupleManager;
 import net.sf.l2j.gameserver.instancemanager.DimensionalRiftManager;
 import net.sf.l2j.gameserver.instancemanager.ItemsOnGroundManager;
+import net.sf.l2j.gameserver.instancemanager.MapRegionManager;
 import net.sf.l2j.gameserver.instancemanager.PartyMatchRoomManager;
 import net.sf.l2j.gameserver.instancemanager.QuestManager;
 import net.sf.l2j.gameserver.instancemanager.SiegeManager;
@@ -9621,7 +9622,7 @@ public final class L2PcInstance extends L2PlayableInstance
 			// if the rent of a wyvern expires while over a flying zone, tp to town before unmounting
 			if (checkLandingState() && (getMountType() == 2))
 			{
-				teleToLocation(MapRegionTable.TeleportWhereType.Town);
+				teleToLocation(MapRegionManager.TeleportWhereType.Town);
 			}
 			
 			if (dismount())
@@ -9965,6 +9966,19 @@ public final class L2PcInstance extends L2PlayableInstance
 		if ((Config.PLAYER_SPAWN_PROTECTION > 0) && !isInOlympiadMode())
 		{
 			setProtection(true);
+		}
+
+		// If player was teleported while fishing, stop fishing now
+		if (isFishing())
+		{
+			if (getFishCombat() != null)
+			{
+				getFishCombat().doDie(false, false);
+			}
+			else
+			{
+				endFishing(false, false);
+			}
 		}
 		
 		// Modify the position of the pet if necessary
@@ -10441,7 +10455,6 @@ public final class L2PcInstance extends L2PlayableInstance
 		// Deals with sudden exit in the middle of a request
 		if (getActiveRequester() != null)
 		{
-			
 			getActiveRequester().setLootInvitation(-1);
 			setActiveRequester(null);
 		}
@@ -10840,20 +10853,23 @@ public final class L2PcInstance extends L2PlayableInstance
 	
 	public void endFishing(boolean win, boolean force)
 	{
-		
-		ExFishingEnd efe = new ExFishingEnd(win, this);
-		broadcastPacket(efe);
+		broadcastPacket(new ExFishingEnd(win, this));
+
 		_fishing = false;
 		_fishx = 0;
 		_fishy = 0;
 		_fishz = 0;
+
 		broadcastUserInfo();
+
 		if (_fishCombat == null)
 		{
 			sendPacket(new SystemMessage(SystemMessage.BAIT_LOST_FISH_GOT_AWAY));
 		}
+
 		_fishCombat = null;
 		_lureId = 0;
+
 		if (force) // Cancels fishing
 		{
 			sendPacket(new SystemMessage(SystemMessage.FISHING_ATTEMPT_CANCELLED));
@@ -10862,6 +10878,7 @@ public final class L2PcInstance extends L2PlayableInstance
 		{
 			sendPacket(new SystemMessage(SystemMessage.REEL_LINE_AND_STOP_FISHING));
 		}
+
 		setIsImmobilized(false);
 		stopLookingForFishTask();
 	}
@@ -11186,7 +11203,7 @@ public final class L2PcInstance extends L2PlayableInstance
 					}
 					else
 					{
-						teleToLocation(-114356, -249645, -2984, false); // Jail
+						teleToLocation(RestartPointData.getInstance().getJailSpawnLoc(), false); // Jail
 					}
 					break;
 			}
@@ -11261,7 +11278,7 @@ public final class L2PcInstance extends L2PlayableInstance
 					// If player escaped, put him back in jail
 					if (!isInsideZone(ZONE_JAIL))
 					{
-						teleToLocation(-114356, -249645, -2984, false);
+						teleToLocation(RestartPointData.getInstance().getJailSpawnLoc(), false);
 					}
 					break;
 			}
